@@ -55,13 +55,34 @@ export function parseLogFile(path: string): ParsedLog {
     | (LogEvent & ResolutionMeta)
     | undefined;
 
-  const resolution: ResolutionMeta | null = resolutionEvent
+  let resolution: ResolutionMeta | null = resolutionEvent
     ? {
         direction: resolutionEvent.direction,
         openPrice: resolutionEvent.openPrice,
         closePrice: resolutionEvent.closePrice,
       }
     : null;
+
+  // Fallback: infer resolution from market_price + last ticker if no
+  // explicit resolution event was logged (happens when the strategy
+  // didn't hold positions through market close).
+  if (!resolution) {
+    const marketPriceEvents = events.filter(
+      (e) => e.type === "market_price" && (e.openPrice as number) > 0,
+    );
+    const lastTicker = events.findLast(
+      (e) => e.type === "ticker" && (e.assetPrice as number) > 0,
+    );
+    if (marketPriceEvents.length > 0 && lastTicker) {
+      const openPrice = marketPriceEvents[0]!.openPrice as number;
+      const closePrice = lastTicker.assetPrice as number;
+      resolution = {
+        direction: closePrice > openPrice ? "UP" : "DOWN",
+        openPrice,
+        closePrice,
+      };
+    }
+  }
 
   // Only keep replayable events (orderbook snapshots, ticker, market_price)
   const replayable = events.filter(
